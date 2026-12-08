@@ -106,7 +106,8 @@ export function validateImportedTable(columns: string[], rows: ParsedRow[]): Inp
         });
       }
       const candidate: RawTabularRecord = {
-        area: row.area,
+        // XLSX stores FIPS codes as numbers.
+        area: Number.isInteger(row.area) ? String(row.area) : row.area,
         date: normalizedDate.valid ? normalizedDate.value : "2000-01-01",
         count: normalizeCount(row.count),
         ...(stratificationColumn === undefined ? {} : { risk_group: stratum }),

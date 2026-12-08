@@ -53,6 +53,8 @@ All production dependencies are installed from npm and bundled into the static J
 | Chart.js | Renders the local CUSUM canvas chart |
 | Papa Parse | Parses local CSV text |
 | read-excel-file | Parses local XLSX buffers |
+| us-atlas | Bundled US county and state boundaries |
+| topojson-client | Decodes the bundled boundaries |
 
 The application uses no CDN scripts. These libraries do not require an application backend for the configured browser-local paths.
 

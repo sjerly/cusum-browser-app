@@ -1543,3 +1543,15 @@ body.welcome-open {
     max-height: 6.5rem;
   }
 }
+
+.county-map { width: 100%; max-height: 480px; }
+.county-map path { stroke: #555; stroke-width: 1; vector-effect: non-scaling-stroke; }
+.county-legend { display: flex; gap: 1.25rem; padding: 0; list-style: none; }
+.county-legend span { display: inline-block; width: 0.9rem; height: 0.9rem; margin-right: 0.35rem; border: 1px solid #555; }
+.county-alert { fill: #b2362b; background: #b2362b; }
+.county-no-alert { fill: #9cc3e0; background: #9cc3e0; }
+.county-no-data { fill: #e6e6e6; background: #e6e6e6; }
+
+/* County map matching diagnostics */
+.county-map-warning { padding: 0.75rem; border-left: 4px solid #8a5a00; background: #fff8e6; color: #3b2b00; }
+.county-map[hidden] { display: none; }

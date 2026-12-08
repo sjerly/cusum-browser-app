@@ -18,6 +18,7 @@ import { renderAlertTable } from "./alert-table-view";
 import { renderChartView } from "./chart-view";
 import type { CsvDownloader, VisualizationDownloader } from "./export-view";
 import { renderProcessedTable } from "./processed-table-view";
+import { renderMapView } from "./map-view";
 
 export interface ResultViewDependencies {
   chart: ChartRenderer;
@@ -150,6 +151,12 @@ export class ResultView {
       this.lastChartKey = chartKey;
     }
     if (isNewAnalysis && !this.canvas.hidden) this.positionChartAtMostRecent();
+    renderMapView(
+      requiredElement(this.root, "#county-map-section"),
+      result.records,
+      state.result_view.filters.selected_risk_groups,
+      state.result_view.filters.end_date,
+    );
     renderAlertTable(
       requiredElement(this.root, "#alert-table-container"),
       allAlertEpisodes,
@@ -505,7 +512,17 @@ function resultMarkup(): string {
       </div>
       <p id="filter-result-summary" class="filter-result-summary" role="status" aria-live="polite"></p>
     </section>
-
+    <section id="county-map-section" class="result-subsection" aria-labelledby="map-heading" hidden>
+      <h3 id="map-heading">County alert map</h3>
+      <p>Status of each county at the display end date, for the selected strata. Hover over a county for its name.</p>
+      <p id="county-map-warning" class="county-map-warning" role="status" aria-live="polite" hidden></p>
+      <ul class="county-legend">
+        <li><span class="county-alert"></span>Alert</li>
+        <li><span class="county-no-alert"></span>No alert</li>
+        <li><span class="county-no-data"></span>No data</li>
+      </ul>
+      <svg class="county-map" role="img" aria-label="County alert status map; see the Alerts table for details"></svg>
+    </section>
     <section class="result-subsection" aria-labelledby="chart-heading">
       <div class="chart-section-heading">
         <h3 id="chart-heading">CUSUM time series</h3>

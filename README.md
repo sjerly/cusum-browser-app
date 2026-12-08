@@ -21,6 +21,8 @@ Input files require these columns:
 - `date`
 - `count`
 
+If every `area` value is a US county FIPS code or county name (for example `06037`, `Los Angeles, CA`), the results include a county alert map. County names found in more than one state need a state unless all bare names fit only one state.
+
 The optional `strata` column can define separate series within each area. See [Algorithm](docs/ALGORITHM.md) for data rules and calculation details.
 
 ## Run locally
