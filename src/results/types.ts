@@ -51,6 +51,8 @@ export interface ChartPointMetadata {
 export interface CusumChartDataset {
   label: string;
   dataset_kind: "count" | "cusum" | "threshold";
+  /** Links the count and CUSUM lines of one series. Absent on the threshold. */
+  series_key?: string;
   data: (number | null)[];
   borderColor: string;
   backgroundColor: string;
