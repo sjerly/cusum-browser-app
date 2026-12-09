@@ -1,4 +1,5 @@
 import type { AnalysisWorkflowState } from "../import";
+import type { ProcessedCusumRecord } from "../core";
 import { countDisplayedAlertEpisodes, identifyAlertEpisodes } from "../core";
 import {
   chartWidthForIntervals,
@@ -12,7 +13,7 @@ import {
   uniqueResultDates,
   uniqueRiskGroups,
 } from "../results";
-import type { ChartRenderer, VisualizationSnapshot } from "../results";
+import type { ChartRenderer, ResultDisplayFilters, VisualizationSnapshot } from "../results";
 import type { AppStateStore } from "../state";
 import { renderAlertTable } from "./alert-table-view";
 import { renderChartView } from "./chart-view";
@@ -44,6 +45,11 @@ export class ResultView {
   private readonly detailedResultsLabel: HTMLElement;
   private lastChartKey = "";
   private lastChartRecords: unknown = null;
+  /** Areas picked on the county map. Used only when the data has counties. */
+  private readonly mapSelection = new Set<string>();
+  private mapSelectionRecords: unknown = null;
+  private plottedRecords: ProcessedCusumRecord[] = [];
+  private tableFilters: ResultDisplayFilters | null = null;
   private currentChartIntervalCount = 0;
   private normalChartScrollLeft = 0;
 
@@ -69,6 +75,7 @@ export class ResultView {
     this.detailedResultsLabel = requiredElement(root, "#detailed-results-label");
     requiredElement<HTMLButtonElement>(root, "#reset-display-filters").addEventListener("click", () => {
       store.resetDisplayFilters();
+      this.mapSelection.clear();
       dependencies.requestRender();
     });
     requiredElement<HTMLButtonElement>(root, "#export-all").addEventListener("click", () => this.export("all"));
@@ -108,24 +115,67 @@ export class ResultView {
     requiredElement<HTMLElement>(this.root, "#stale-results").hidden = !disabled;
     this.renderMetrics(state);
     this.renderFilters(state, disabled);
-    const filtered = filterProcessedRecords(result.records, state.result_view.filters);
-    const chartRecords = filterChartRecords(result.records, state.result_view.filters);
+    if (this.mapSelectionRecords !== result.records) {
+      this.mapSelection.clear();
+      this.mapSelectionRecords = result.records;
+    }
+    const filters = state.result_view.filters;
+    const mapDriven = renderMapView(
+      requiredElement(this.root, "#county-map-section"),
+      result.records,
+      filters.selected_risk_groups,
+      filters.end_date,
+      this.mapSelection,
+      (areas) => {
+        if (this.store.state.result_view.result_stale) return;
+        const remove = areas.every((area) => this.mapSelection.has(area));
+        for (const area of areas) {
+          if (remove) this.mapSelection.delete(area);
+          else this.mapSelection.add(area);
+        }
+        this.dependencies.requestRender();
+      },
+    );
+    // With a map, clicks choose the plotted areas and the tables cover every area.
+    requiredElement<HTMLElement>(this.root, "#area-filter-control").hidden = mapDriven;
+    if (mapDriven) requiredElement<HTMLElement>(this.root, "#series-filter-control").hidden = true;
+    const tableFilters = mapDriven && !filters.series_with_active_alerts_only
+      ? { ...filters, selected_areas: uniqueAreas(result.records) }
+      : filters;
+    const chartFilters = mapDriven
+      ? {
+        ...filters,
+        selected_areas: [...this.mapSelection],
+        selected_series: independentSeries(result.records)
+          .filter((series) => this.mapSelection.has(series.area))
+          .map((series) => series.key),
+      }
+      : filters;
+    const filtered = filterProcessedRecords(result.records, tableFilters);
+    const chartRecords = filterChartRecords(result.records, chartFilters);
+    this.tableFilters = tableFilters;
+    this.plottedRecords = chartRecords;
     const stratified = result.records.some((record) => record.risk_group !== undefined);
     const allAlertEpisodes = identifyAlertEpisodes(result.records);
-    const filteredAlertEpisodes = filterAlertEpisodes(
-      allAlertEpisodes,
-      state.result_view.filters,
-    );
+    const filteredAlertEpisodes = filterAlertEpisodes(allAlertEpisodes, tableFilters);
+    const awaitingClick = mapDriven && this.mapSelection.size === 0;
+    const chartWasHidden = this.chartViewport.hidden;
+    // Unhide before measuring and drawing, and avoid an empty box before a click.
+    this.chartViewport.hidden = awaitingClick;
+    this.chartSummary.hidden = awaitingClick;
     this.currentChartIntervalCount = new Set(chartRecords.map((record) => record.date)).size;
     this.updateChartWidth();
     requiredElement<HTMLElement>(this.root, "#filter-result-summary").textContent =
       `${filtered.length.toLocaleString()} of ${result.records.length.toLocaleString()} processed records displayed; ` +
-      (stratified
-        ? `${state.result_view.filters.selected_series.length.toLocaleString()} series selected; `
-        : `${state.result_view.filters.selected_areas.length.toLocaleString()} Areas selected; `) +
+      (mapDriven
+        ? `${this.mapSelection.size.toLocaleString()} Areas selected on the map; `
+        : stratified
+          ? `${filters.selected_series.length.toLocaleString()} series selected; `
+          : `${filters.selected_areas.length.toLocaleString()} Areas selected; `) +
       `${independentSeries(chartRecords).length.toLocaleString()} series currently plotted.`;
     const chartKey = JSON.stringify({
-      filters: state.result_view.filters,
+      filters: chartFilters,
+      awaitingClick,
       threshold: result.summary.threshold,
     });
     if (this.lastChartRecords !== result.records || this.lastChartKey !== chartKey) {
@@ -142,7 +192,9 @@ export class ResultView {
         result.summary.baseline_window,
         result.summary.analysis_interval,
         result.records,
-        state.result_view.filters.series_with_active_alerts_only
+        awaitingClick
+          ? "Click a county on the map to show its time series."
+          : filters.series_with_active_alerts_only
           ? "No selected series within the current display filters has an active alert. Adjust the filters or turn off Show Only Series with Active Alerts."
           : undefined,
       );
@@ -150,13 +202,7 @@ export class ResultView {
       this.lastChartRecords = result.records;
       this.lastChartKey = chartKey;
     }
-    if (isNewAnalysis && !this.canvas.hidden) this.positionChartAtMostRecent();
-    renderMapView(
-      requiredElement(this.root, "#county-map-section"),
-      result.records,
-      state.result_view.filters.selected_risk_groups,
-      state.result_view.filters.end_date,
-    );
+    if ((isNewAnalysis || chartWasHidden) && !this.canvas.hidden) this.positionChartAtMostRecent();
     renderAlertTable(
       requiredElement(this.root, "#alert-table-container"),
       allAlertEpisodes,
@@ -331,7 +377,7 @@ export class ResultView {
     const state = this.store.state;
     const result = state.analysis_result;
     if (result?.success !== true || state.result_view.result_stale) return;
-    const filtered = filterProcessedRecords(result.records, state.result_view.filters);
+    const filtered = filterProcessedRecords(result.records, this.tableFilters ?? state.result_view.filters);
     const records = kind === "all"
       ? result.records
       : kind === "alerts"
@@ -347,7 +393,7 @@ export class ResultView {
     const state = this.store.state;
     const result = state.analysis_result;
     if (result?.success !== true || state.result_view.result_stale || this.canvas.hidden) return;
-    const chartRecords = filterChartRecords(result.records, state.result_view.filters);
+    const chartRecords = this.plottedRecords;
     const dates = [...new Set(chartRecords.map((record) => record.date))]
       .sort((left, right) => left.localeCompare(right));
     if (dates.length === 0) return;
@@ -514,15 +560,17 @@ function resultMarkup(): string {
     </section>
     <section id="county-map-section" class="result-subsection" aria-labelledby="map-heading" hidden>
       <h3 id="map-heading">County alert map</h3>
-      <p>Status of each county at the display end date, for the selected strata. Hover over a county for its name.</p>
+      <p>Status of each county at the display end date, for the selected strata. Click a county to show or hide its time series.</p>
       <p id="county-map-warning" class="county-map-warning" role="status" aria-live="polite" hidden></p>
       <ul class="county-legend">
         <li><span class="county-alert"></span>Alert</li>
         <li><span class="county-no-alert"></span>No alert</li>
         <li><span class="county-no-data"></span>No data</li>
       </ul>
-      <svg class="county-map" role="img" aria-label="County alert status map; see the Alerts table for details"></svg>
+      <svg class="county-map" role="group" aria-label="County alert status map; choose counties to plot"></svg>
+      <div id="county-map-unmatched" class="button-row"></div>
     </section>
+
     <section class="result-subsection" aria-labelledby="chart-heading">
       <div class="chart-section-heading">
         <h3 id="chart-heading">CUSUM time series</h3>
@@ -531,7 +579,7 @@ function resultMarkup(): string {
           <button id="expand-chart" class="button button-secondary" type="button" aria-haspopup="dialog" aria-controls="expanded-chart-dialog" aria-expanded="false">Expand chart</button>
         </div>
       </div>
-      <p>Disease counts use the left axis with a light filled trend; CUSUM uses the right axis. The dashed line is the alert threshold. A point is an alert only when CUSUM is strictly greater than the threshold.</p>
+      <p>The top panel shows disease counts and the bottom panel shows CUSUM, on a shared date axis. The dashed line is the alert threshold. A point is an alert only when CUSUM is strictly greater than the threshold.</p>
       <p>Move across the chart to snap the vertical guide and shared tooltip to the nearest displayed date.</p>
       <p class="chart-zoom-help">Drag across the chart to zoom on dates. Hold Shift while dragging to pan, use Control + mouse wheel or pinch to zoom, or use Reset zoom.</p>
       <p id="chart-interaction-status" class="visually-hidden" role="status" aria-live="polite"></p>

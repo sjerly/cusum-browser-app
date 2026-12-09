@@ -135,11 +135,13 @@ describe("chart lifecycle", () => {
     expect(configuration?.options?.scales?.cases).toMatchObject({
       min: 0,
       position: "left",
+      stack: "panels",
       title: { text: "Disease Count / Cases" },
     });
     expect(configuration?.options?.scales?.cusum).toMatchObject({
       min: 0,
-      position: "right",
+      position: "left",
+      stack: "panels",
       title: { text: "CUSUM" },
     });
     expect(configuration?.options?.plugins?.legend?.display).toBe(false);

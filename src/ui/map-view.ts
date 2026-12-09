@@ -23,13 +23,18 @@ export function areaAlertStatus(
   return status;
 }
 
-/** Draws the states present in the data. Hides the section if areas are not counties. */
+/**
+ * Draws the states present in the data. Clicking a county toggles its area.
+ * Returns true if at least one area matched a county.
+ */
 export function renderMapView(
   section: HTMLElement,
   records: readonly ProcessedCusumRecord[],
   riskGroups: readonly string[],
   endDate: string,
-): void {
+  selected: ReadonlySet<string>,
+  onToggle: (areas: string[]) => void,
+): boolean {
   const svg = section.querySelector("svg")!;
   const warning = section.querySelector<HTMLElement>("#county-map-warning");
   const { matches, unmatched } = matchCountyAreas([...new Set(records.map((record) => record.area))]);
@@ -41,12 +46,26 @@ export function renderMapView(
     warning.hidden = unmatched.length === 0;
     warning.textContent = matches.size === 0
       ? `No county names could be matched. Check the area values: ${unmatched.slice(0, 8).join(", ")}${unmatched.length > 8 ? `, and ${unmatched.length - 8} more` : ""}.`
-      : `The map includes ${matches.size} matched area${matches.size === 1 ? "" : "s"}. ${unmatched.length === 1 ? "This area value" : "These area values"} could not be matched and are omitted: ${unmatched.slice(0, 8).join(", ")}${unmatched.length > 8 ? `, and ${unmatched.length - 8} more` : ""}.`;
+      : `The map includes ${matches.size} matched area${matches.size === 1 ? "" : "s"}. Use the buttons below the map to plot unmatched values: ${unmatched.slice(0, 8).join(", ")}${unmatched.length > 8 ? `, and ${unmatched.length - 8} more` : ""}.`;
   }
+  // Areas without a county still need a way to be plotted.
+  const buttons = section.querySelector<HTMLElement>("#county-map-unmatched")!;
+  buttons.replaceChildren(...(matches.size === 0 ? [] : unmatched).map((area) => {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = "button button-secondary";
+    button.textContent = area;
+    button.setAttribute("aria-pressed", String(selected.has(area)));
+    button.addEventListener("click", () => onToggle([area]));
+    return button;
+  }));
   if (matches.size === 0) {
     svg.replaceChildren();
-    return;
+    return false;
   }
+  const areasByCounty = new Map<string, string[]>();
+  for (const [area, id] of matches) areasByCounty.set(id, [...areasByCounty.get(id) ?? [], area]);
+  const focusedId = svg.contains(document.activeElement) ? document.activeElement?.getAttribute("data-id") : null;
 
   const status = new Map<string, boolean>();
   for (const [area, alert] of areaAlertStatus(records, riskGroups, endDate)) {
@@ -72,8 +91,27 @@ export function renderMapView(
     title.textContent = `${county.properties.name} (${county.id}): ` +
       (alert === undefined ? "no data" : alert ? "alert" : "no alert");
     path.append(title);
+    const areas = areasByCounty.get(String(county.id));
+    if (areas !== undefined) {
+      const pressed = areas.every((area) => selected.has(area));
+      path.classList.add("county-clickable");
+      path.setAttribute("data-id", String(county.id));
+      path.setAttribute("tabindex", "0");
+      path.setAttribute("role", "button");
+      path.setAttribute("aria-pressed", String(pressed));
+      path.addEventListener("click", () => onToggle(areas));
+      path.addEventListener("keydown", (event) => {
+        if (event.key !== "Enter" && event.key !== " ") return;
+        event.preventDefault();
+        onToggle(areas);
+      });
+    }
     return path;
   });
+  // Draw selected counties last so their outlines are not covered.
+  paths.sort((a, b) => Number(a.getAttribute("aria-pressed") === "true") - Number(b.getAttribute("aria-pressed") === "true"));
   svg.setAttribute("viewBox", `${left - 2} ${top - 2} ${right - left + 4} ${bottom - top + 4}`);
   svg.replaceChildren(...paths);
+  if (focusedId) svg.querySelector<SVGPathElement>(`[data-id="${focusedId}"]`)?.focus();
+  return true;
 }

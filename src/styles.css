@@ -745,7 +745,7 @@ dd {
   position: relative;
   width: 100%;
   min-width: 100%;
-  min-height: 23rem;
+  height: 36rem;
   padding: 0.8rem;
   background: white;
 }
@@ -1414,7 +1414,7 @@ body.welcome-open {
   }
 
   .chart-surface {
-    min-height: 18rem;
+    height: 30rem;
     padding: 0.4rem;
   }
 
@@ -1555,3 +1555,11 @@ body.welcome-open {
 /* County map matching diagnostics */
 .county-map-warning { padding: 0.75rem; border-left: 4px solid #8a5a00; background: #fff8e6; color: #3b2b00; }
 .county-map[hidden] { display: none; }
+
+.county-map path.county-clickable { cursor: pointer; }
+.county-map path.county-clickable:hover { opacity: 0.75; }
+.county-map path[aria-pressed="true"] { stroke: #231a30; stroke-width: 3.5; }
+.county-map path:focus-visible { outline: none; stroke: #6f42a1; stroke-width: 4; }
+#county-map-unmatched button[aria-pressed="true"] { border-width: 3px; }
+.chart-viewport[hidden] { display: none; }
+.county-map path:focus { outline: none; }

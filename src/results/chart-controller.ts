@@ -70,21 +70,29 @@ export class CusumChartController implements ChartRenderer {
             ticks: { color: "#645b70" },
             grid: { color: "#eee8f6" },
           },
+          // Axes sharing a stack split the plot into panels over one date axis.
+          // On a left stack the later axis is drawn above, so CUSUM comes first.
+          cusum: {
+            type: "linear",
+            position: "left",
+            stack: "panels",
+            stackWeight: 1,
+            offset: true,
+            min: 0,
+            title: { display: true, text: "CUSUM", color: "#41206b" },
+            ticks: { color: "#645b70" },
+            grid: { color: "#eee8f6" },
+          },
           cases: {
             type: "linear",
             position: "left",
+            stack: "panels",
+            stackWeight: 1,
+            offset: true,
             min: 0,
             title: { display: true, text: "Disease Count / Cases", color: "#41206b" },
             ticks: { color: "#645b70" },
             grid: { color: "#eee8f6" },
-          },
-          cusum: {
-            type: "linear",
-            position: "right",
-            min: 0,
-            title: { display: true, text: "CUSUM", color: "#41206b" },
-            ticks: { color: "#645b70" },
-            grid: { drawOnChartArea: false },
           },
         },
         plugins: {
