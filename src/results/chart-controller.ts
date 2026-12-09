@@ -2,6 +2,7 @@ import {
   CategoryScale,
   Chart,
   Filler,
+  Interaction,
   Legend,
   LinearScale,
   LineController,
@@ -9,7 +10,7 @@ import {
   PointElement,
   Tooltip,
 } from "chart.js";
-import type { ChartConfiguration, Plugin, TooltipItem, TooltipModel } from "chart.js";
+import type { ChartConfiguration, InteractionModeFunction, Plugin, TooltipItem, TooltipModel } from "chart.js";
 import type {} from "chartjs-plugin-zoom";
 import type {
   ChartInitialBaselineBand,
@@ -28,6 +29,38 @@ Chart.register(
   Legend,
   Filler,
 );
+
+declare module "chart.js" {
+  interface InteractionModeMap {
+    hoveredSeries: InteractionModeFunction;
+  }
+}
+
+/**
+ * At the date nearest the pointer, picks the one series whose line is closest in
+ * the hovered panel, and returns both its count and CUSUM points.
+ */
+export const hoveredSeriesMode: InteractionModeFunction = (chart, event, _options, useFinalPosition) => {
+  const { x, y } = event as { x: number | null; y: number | null };
+  const cases = chart.scales.cases;
+  if (x === null || y === null || cases === undefined) return [];
+  const column = Interaction.modes.index(chart, event, { axis: "x", intersect: false }, useFinalPosition);
+  const datasetAt = (index: number) => chart.data.datasets[index] as unknown as CusumChartDataset;
+  const panel = y <= cases.bottom ? "count" : "cusum";
+  let key: string | undefined;
+  let closest = Infinity;
+  for (const item of column) {
+    const dataset = datasetAt(item.datasetIndex);
+    const distance = Math.abs(item.element.y - y);
+    if (dataset.dataset_kind === panel && distance < closest) {
+      closest = distance;
+      key = dataset.series_key;
+    }
+  }
+  return key === undefined ? [] : column.filter((item) => datasetAt(item.datasetIndex).series_key === key);
+};
+
+Interaction.modes.hoveredSeries = hoveredSeriesMode;
 
 export interface ChartInstance {
   destroy(): void;
@@ -60,9 +93,11 @@ export class CusumChartController implements ChartRenderer {
       options: {
         responsive: true,
         maintainAspectRatio: false,
+        // Room for the title of the top panel.
+        layout: { padding: { top: 22 } },
         normalized: true,
         animation: false,
-        interaction: { mode: "index", axis: "x", intersect: false },
+        interaction: { mode: "hoveredSeries", intersect: false },
         scales: {
           x: {
             type: "category",
@@ -70,28 +105,36 @@ export class CusumChartController implements ChartRenderer {
             ticks: { color: "#645b70" },
             grid: { color: "#eee8f6" },
           },
+          // Axes sharing a stack split the plot into panels over one date axis.
+          // On a left stack the later axis is drawn above, so CUSUM comes first.
+          cusum: {
+            type: "linear",
+            position: "left",
+            stack: "panels",
+            stackWeight: 1,
+            offset: true,
+            min: 0,
+            title: { display: true, text: "CUSUM", color: "#41206b" },
+            ticks: { color: "#645b70" },
+            grid: { color: "#eee8f6" },
+          },
           cases: {
             type: "linear",
             position: "left",
+            stack: "panels",
+            stackWeight: 1,
+            offset: true,
             min: 0,
             title: { display: true, text: "Disease Count / Cases", color: "#41206b" },
             ticks: { color: "#645b70" },
             grid: { color: "#eee8f6" },
-          },
-          cusum: {
-            type: "linear",
-            position: "right",
-            min: 0,
-            title: { display: true, text: "CUSUM", color: "#41206b" },
-            ticks: { color: "#645b70" },
-            grid: { drawOnChartArea: false },
           },
         },
         plugins: {
           legend: { display: false },
           tooltip: {
             enabled: false,
-            mode: "index",
+            mode: "hoveredSeries",
             intersect: false,
             position: "nearest",
             filter: (item) => (item.dataset as unknown as CusumChartDataset).dataset_kind === "cusum",
@@ -130,6 +173,8 @@ export class CusumChartController implements ChartRenderer {
       plugins: [
         initialBaselinePeriodPlugin(data.initial_baseline_bands),
         verticalHoverGuidePlugin(),
+        panelTitlePlugin(),
+        fadeOtherSeriesPlugin(),
       ],
     });
   }
@@ -312,6 +357,53 @@ function verticalHoverGuidePlugin(): Plugin<"line"> {
       chart.ctx.strokeStyle = "rgba(65, 32, 107, 0.48)";
       chart.ctx.stroke();
       chart.ctx.restore();
+    },
+  };
+}
+
+const PANEL_TITLE_REPEAT_PX = 900;
+
+function panelTitlePlugin(): Plugin<"line"> {
+  return {
+    id: "panel-titles",
+    afterDraw(chart) {
+      const { cases, cusum } = chart.scales;
+      if (cases === undefined || cusum === undefined) return;
+      const { left, right } = chart.chartArea;
+      const { ctx } = chart;
+      ctx.save();
+      ctx.font = "700 14px system-ui, sans-serif";
+      ctx.textBaseline = "top";
+      for (const [text, y] of [["Case counts", cases.top - 20], ["CUSUM statistic", cusum.top + 2]] as const) {
+        // Repeated on wide charts so a title stays in view while scrolling.
+        for (let x = left; x === left || x < right - 150; x += PANEL_TITLE_REPEAT_PX) {
+          ctx.fillStyle = "white";
+          ctx.fillRect(x + 2, y, ctx.measureText(text).width + 8, 17);
+          ctx.fillStyle = "#41206b";
+          ctx.fillText(text, x + 6, y + 1);
+        }
+      }
+      ctx.restore();
+    },
+  };
+}
+
+function fadeOtherSeriesPlugin(): Plugin<"line"> {
+  const faded = new Set<number>();
+  return {
+    id: "fade-other-series",
+    beforeDatasetDraw(chart, { index }) {
+      const active = chart.getActiveElements()[0];
+      if (active === undefined) return;
+      const datasets = chart.data.datasets as unknown as CusumChartDataset[];
+      const key = datasets[index]?.series_key;
+      if (key === undefined || key === datasets[active.datasetIndex]?.series_key) return;
+      chart.ctx.save();
+      chart.ctx.globalAlpha = 0.15;
+      faded.add(index);
+    },
+    afterDatasetDraw(chart, { index }) {
+      if (faded.delete(index)) chart.ctx.restore();
     },
   };
 }

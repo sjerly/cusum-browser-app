@@ -509,7 +509,7 @@ describe("Results, alerts, and Help", () => {
     ]);
   });
 
-  it("shows full selected series with active alerts and restores the selection when toggled off", async () => {
+  it("adds active-alert series to the current selection", async () => {
     const records = [
       { ...record(1, false), area: "Area A", date: "2024-01-01" },
       { ...record(2, true), area: "Area A", date: "2024-02-01" },
@@ -519,72 +519,33 @@ describe("Results, alerts, and Help", () => {
     const { root, controller, analyze } = setup(completedResult(records));
     await controller.selectFile(new File(["synthetic"], "synthetic.csv"));
     controller.runAnalysis();
-    const originalSelection = [...controller.getState().result_view.filters.selected_series];
-    const originalAreas = checkedCheckboxLabels(root, "#area-filter");
-    const toggle = root.querySelector<HTMLInputElement>("#series-with-active-alerts-filter")!;
-    expect(toggle.parentElement?.textContent).toContain("Show Only Series with Active Alerts");
-    toggle.checked = true;
-    toggle.dispatchEvent(new Event("change", { bubbles: true }));
-    expect(controller.getState().result_view.filters.selected_series).toEqual(originalSelection);
-    expect(checkedCheckboxLabels(root, "#area-filter")).toEqual(["Area A"]);
-    expect(root.querySelector("#chart-summary")?.textContent).toContain("1 displayed series");
-    expect(root.querySelector("#chart-summary")?.textContent).toContain("from 2024-01-01 to 2024-02-01");
-    toggle.checked = false;
-    toggle.dispatchEvent(new Event("change", { bubbles: true }));
-    expect(controller.getState().result_view.filters.selected_series).toEqual(originalSelection);
-    expect(checkedCheckboxLabels(root, "#area-filter")).toEqual(originalAreas);
-    expect(root.querySelector("#chart-summary")?.textContent).toContain("2 displayed series");
+    setCheckboxSelection(root, "#area-filter", ["Area B"]);
+    root.querySelector<HTMLButtonElement>("#add-active-alerts")!.click();
+    expect(checkedCheckboxLabels(root, "#area-filter")).toEqual(["Area A", "Area B"]);
     expect(analyze).toHaveBeenCalledOnce();
   });
 
-  it("selects only active Area–Strata series and restores stratified selections", async () => {
+  it("starts county data empty and plots only the active-alert counties on request", async () => {
     const records = [
-      { ...record(1, false, "Group 1"), area: "Area A", date: "2024-01-01" },
-      { ...record(2, true, "Group 1"), area: "Area A", date: "2024-02-01" },
-      { ...record(3, false, "Group 2"), area: "Area A", date: "2024-01-01" },
-      { ...record(4, false, "Group 2"), area: "Area A", date: "2024-02-01" },
-      { ...record(5, false, "Group 1"), area: "Area B", date: "2024-01-01" },
-      { ...record(6, true, "Group 1"), area: "Area B", date: "2024-02-01" },
-    ];
-    const { root, controller } = setup(completedResult(records), true);
-    await controller.selectFile(new File(["stratified"], "stratified.csv"));
-    controller.runAnalysis();
-    const originalSeries = checkedCheckboxLabels(root, "#series-filter");
-    const toggle = root.querySelector<HTMLInputElement>("#series-with-active-alerts-filter")!;
-    toggle.checked = true;
-    toggle.dispatchEvent(new Event("change", { bubbles: true }));
-    expect(checkedCheckboxLabels(root, "#series-filter")).toEqual([
-      "Area A — Group 1",
-      "Area B — Group 1",
-    ]);
-    expect(checkedCheckboxLabels(root, "#area-filter")).toEqual(["Area A", "Area B"]);
-    expect(checkedCheckboxLabels(root, "#risk-filter")).toEqual(["Group 1"]);
-    expect(root.querySelector("#chart-summary")?.textContent).toContain("2 displayed series");
-    setCheckboxSelection(root, "#series-filter", ["Area A — Group 2"]);
-    expect(checkedCheckboxLabels(root, "#series-filter")).toEqual([
-      "Area A — Group 1",
-      "Area B — Group 1",
-    ]);
-    toggle.checked = false;
-    toggle.dispatchEvent(new Event("change", { bubbles: true }));
-    expect(checkedCheckboxLabels(root, "#series-filter")).toEqual(originalSeries);
-  });
-
-  it("shows an explanatory empty chart when no selected series has an active alert", async () => {
-    const records = [
-      { ...record(1, false), area: "Area A", date: "2024-01-01" },
-      { ...record(2, false), area: "Area B", date: "2024-01-01" },
+      { ...record(1, true), area: "06037", date: "2024-01-01" },
+      { ...record(2, false), area: "06059", date: "2024-01-01" },
     ];
     const { root, controller } = setup(completedResult(records));
     await controller.selectFile(new File(["synthetic"], "synthetic.csv"));
     controller.runAnalysis();
-    const toggle = root.querySelector<HTMLInputElement>("#series-with-active-alerts-filter")!;
-    toggle.checked = true;
-    toggle.dispatchEvent(new Event("change", { bubbles: true }));
-    expect(checkedCheckboxLabels(root, "#area-filter")).toEqual([]);
-    const empty = root.querySelector<HTMLElement>("#chart-empty")!;
-    expect(empty.hidden).toBe(false);
-    expect(empty.textContent).toContain("No selected series within the current display filters has an active alert");
+    expect(root.querySelector("#filter-result-summary")?.textContent).toContain("0 series currently plotted");
+    root.querySelector<HTMLButtonElement>("#add-active-alerts")!.click();
+    expect(root.querySelector("#filter-result-summary")?.textContent).toContain("1 series currently plotted");
+    expect(root.querySelector('[data-id="06037"]')?.getAttribute("aria-pressed")).toBe("true");
+    root.querySelector('[data-id="06037"]')!.dispatchEvent(new MouseEvent("click"));
+    expect(root.querySelector("#filter-result-summary")?.textContent).toContain("0 series currently plotted");
+  });
+
+  it("disables the active-alerts button when nothing is in alert", async () => {
+    const { root, controller } = setup(completedResult([record(1, false)]));
+    await controller.selectFile(new File(["synthetic"], "synthetic.csv"));
+    controller.runAnalysis();
+    expect(root.querySelector<HTMLButtonElement>("#add-active-alerts")!.disabled).toBe(true);
   });
 
   it("shows four approved KPI cards without duplicated settings", async () => {

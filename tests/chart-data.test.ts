@@ -3,7 +3,9 @@
 import { describe, expect, it, vi } from "vitest";
 import type { ChartConfiguration, ChartData, TooltipItem } from "chart.js";
 import type { ProcessedCusumRecord } from "../src/core";
+import { Interaction } from "chart.js";
 import { buildCusumChartData, CusumChartController } from "../src/results";
+import { hoveredSeriesMode } from "../src/results/chart-controller";
 import type { ChartFactory } from "../src/results";
 
 const records: ProcessedCusumRecord[] = [
@@ -39,7 +41,7 @@ describe("CUSUM chart data", () => {
       fill: "origin",
       yAxisID: "cases",
       pointRadius: 0,
-      pointHoverRadius: 0,
+      pointHoverRadius: 4,
     });
     expect(count?.backgroundColor).toContain("0.08");
   });
@@ -135,21 +137,25 @@ describe("chart lifecycle", () => {
     expect(configuration?.options?.scales?.cases).toMatchObject({
       min: 0,
       position: "left",
+      stack: "panels",
       title: { text: "Disease Count / Cases" },
     });
     expect(configuration?.options?.scales?.cusum).toMatchObject({
       min: 0,
-      position: "right",
+      position: "left",
+      stack: "panels",
       title: { text: "CUSUM" },
     });
     expect(configuration?.options?.plugins?.legend?.display).toBe(false);
     expect(configuration?.plugins?.map((plugin) => plugin.id)).toEqual([
       "initial-baseline-period",
       "vertical-hover-guide",
+      "panel-titles",
+      "fade-other-series",
     ]);
   });
 
-  it("uses native shared x-index interaction without requiring point intersection", () => {
+  it("uses single-series hover without requiring point intersection", () => {
     const configurations: ChartConfiguration<"line">[] = [];
     const factory: ChartFactory = vi.fn((_canvas, configuration) => {
       configurations.push(configuration);
@@ -158,13 +164,12 @@ describe("chart lifecycle", () => {
     const data = buildCusumChartData(records, 3);
     new CusumChartController(factory).render({} as HTMLCanvasElement, data);
     expect(configurations[0]?.options?.interaction).toMatchObject({
-      mode: "index",
-      axis: "x",
+      mode: "hoveredSeries",
       intersect: false,
     });
     expect(configurations[0]?.options?.plugins?.tooltip).toMatchObject({
       enabled: false,
-      mode: "index",
+      mode: "hoveredSeries",
       intersect: false,
       position: "nearest",
     });
@@ -233,6 +238,24 @@ describe("chart lifecycle", () => {
     const footer = callbacks?.footer as (() => string) | undefined;
     expect(footer?.()).toBe("Alert threshold: 3.00");
     expect(preciseRecords[0]?.cusum).toBe(4.829374923);
+  });
+
+  it("returns both lines of only the series closest to the pointer", () => {
+    const data = buildCusumChartData([record("A", "2024-01-01", 1, false), record("B", "2024-01-01", 5, true)], 3);
+    // Dataset order: A count, A CUSUM, B count, B CUSUM, threshold.
+    const heights = [20, 180, 60, 130, 150];
+    const column = heights.map((y, datasetIndex) => ({ element: { y }, datasetIndex, index: 0 }));
+    const original = Interaction.modes.index;
+    Interaction.modes.index = () => column as never;
+    const hovered = (y: number) => hoveredSeriesMode(
+      { scales: { cases: { bottom: 100 } }, data } as never, { x: 5, y } as never, {},
+    ).map((item) => item.datasetIndex);
+    try {
+      expect(hovered(25)).toEqual([0, 1]);
+      expect(hovered(135)).toEqual([2, 3]);
+    } finally {
+      Interaction.modes.index = original;
+    }
   });
 
   it("draws a snapped vertical guide through the active chart index", () => {
